@@ -1733,6 +1733,7 @@
      */
     const DB_STORAGE_KEY = 'kas_kelas_DB_kas_kelas_v3';
     const SESSION_STORAGE_KEY = 'kas_kelas_session_v3';
+    const PERSISTENT_SESSION_KEY = 'KAS_KELAS_SESSION_V1';
     const GAS_URL_STORAGE_KEY = 'kas_kelas_gas_url_v3';
     const POLL_INTERVAL_MS = 12000;
 
@@ -2060,12 +2061,99 @@
     }
 
     /**
+     * Normalisasi & pemulihan sesi pengguna agar actor selalu valid saat POST ke Apps Script
+     */
+    function normalizeSessionUser(rawUser) {
+      if (!rawUser || typeof rawUser !== 'object') return null;
+      const role = String(rawUser.role || '').trim().toUpperCase();
+      const username = String(rawUser.username || '').trim().toLowerCase() || (role === 'ADMIN' ? 'admin' : role === 'BENDAHARA' ? 'bendahara' : '');
+      if (!username || (role !== 'ADMIN' && role !== 'BENDAHARA')) return null;
+
+      const nama = String(rawUser.nama || rawUser.name || username).trim();
+      const id = String(rawUser.id || (role === 'ADMIN' ? 'USR-ADMIN-1' : 'USR-BENDAHARA-1')).trim();
+      const status = String(rawUser.status || 'Aktif').trim();
+
+      return { id, nama, name: nama, username, role, status };
+    }
+
+    function persistSessionUser(userObj) {
+      const normalized = normalizeSessionUser(userObj);
+      currentUser = normalized;
+      try {
+        if (normalized) {
+          const serialized = JSON.stringify(normalized);
+          sessionStorage.setItem(SESSION_STORAGE_KEY, serialized);
+          localStorage.setItem(PERSISTENT_SESSION_KEY, serialized);
+        } else {
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          localStorage.removeItem(PERSISTENT_SESSION_KEY);
+        }
+      } catch (err) {}
+      return normalized;
+    }
+
+    function restoreSessionUser() {
+      if (currentUser) {
+        const norm = normalizeSessionUser(currentUser);
+        if (norm) {
+          currentUser = norm;
+          return norm;
+        }
+      }
+
+      const sources = [
+        () => sessionStorage.getItem(SESSION_STORAGE_KEY),
+        () => localStorage.getItem(PERSISTENT_SESSION_KEY)
+      ];
+
+      for (let i = 0; i < sources.length; i++) {
+        try {
+          const raw = sources[i]();
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          const norm = normalizeSessionUser(parsed);
+          if (norm) {
+            const existsInDb = (DB && Array.isArray(DB.users))
+              ? DB.users.find(u => String(u.username || '').toLowerCase() === norm.username)
+              : null;
+            if (!existsInDb || String(existsInDb.status || 'Aktif') === 'Aktif') {
+              currentUser = norm;
+              return norm;
+            }
+          }
+        } catch (err) {}
+      }
+
+      return null;
+    }
+
+    function buildActorPayload() {
+      const activeSess = restoreSessionUser();
+      if (!activeSess) return null;
+      return {
+        id: activeSess.id,
+        name: activeSess.nama,
+        nama: activeSess.nama,
+        username: activeSess.username,
+        role: activeSess.role,
+        status: activeSess.status || 'Aktif'
+      };
+    }
+
+    /**
      * CRUD Execution Layer:
-     * Executes mutation on local state & optionally syncs with Google Apps Script Web App (DB_kas_kelas)
+     * Executes mutation on local state & syncs with Google Apps Script Web App (DB_kas_kelas)
      */
     async function executeCrud(action, payload, localMutator, successMessage) {
       if (isSyncing) {
         showToast('Sedang memproses transaksi, mohon tunggu sebentar...', 'info');
+        return false;
+      }
+
+      const actor = buildActorPayload();
+      if (!actor) {
+        showToast('Sesi login tidak ditemukan. Silakan login kembali.', 'error');
+        logout();
         return false;
       }
 
@@ -2080,17 +2168,19 @@
         const gasUrl = getGasUrl();
         if (gasUrl) {
           setText('header-db-text', 'Menyimpan...');
+          const requestBody = JSON.stringify({
+            action,
+            actor,
+            session: actor,
+            payload
+          });
+
           const res = await fetch(gasUrl, {
             method: 'POST',
+            mode: 'cors',
             redirect: 'follow',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action,
-              session: currentUser
-                ? { id: currentUser.id, username: currentUser.username, role: currentUser.role, nama: currentUser.nama }
-                : null,
-              payload
-            })
+            body: requestBody
           });
 
           const text = await res.text();
@@ -2098,17 +2188,27 @@
           try {
             data = JSON.parse(text);
           } catch (e) {
-            throw new Error('Respons Apps Script bukan JSON valid.');
+            throw new Error('Respons Apps Script bukan JSON valid (pastikan deployment Web App diatur ke Anyone).');
           }
 
           if (data && data.db) {
             DB = normalizeDB(data.db);
             saveLocalDB();
             renderAll();
+          } else if (data && data.data) {
+            DB = normalizeDB(data.data);
+            saveLocalDB();
+            renderAll();
           }
 
           if (!data || !data.success) {
-            throw new Error((data && data.message) || 'Operasi gagal di server Google Spreadsheet.');
+            const serverMsg = (data && data.message) || 'Operasi gagal di server Google Spreadsheet.';
+            if (/akses ditolak|login/i.test(serverMsg)) {
+              throw new Error(
+                `${serverMsg} Periksa akun "${actor.username}" (${actor.role}) di sheet USERS atau perbarui deployment Code.gs terbaru.`
+              );
+            }
+            throw new Error(serverMsg);
           }
         }
 
@@ -2127,24 +2227,28 @@
     async function pullRemoteDataIfConfigured(silent = true) {
       const gasUrl = getGasUrl();
       if (!gasUrl || isSyncing) return;
+      const actor = buildActorPayload();
       try {
         const res = await fetch(gasUrl, {
           method: 'POST',
+          mode: 'cors',
           redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             action: 'GET_ALL_DATA',
-            session: currentUser
-              ? { id: currentUser.id, username: currentUser.username, role: currentUser.role, nama: currentUser.nama }
-              : null
+            actor,
+            session: actor
           })
         });
         const text = await res.text();
         const json = JSON.parse(text);
-        if (json && json.success && json.data) {
-          DB = normalizeDB(json.data);
-          saveLocalDB();
-          renderAll();
+        if (json && json.success) {
+          const remoteDb = json.db || json.data;
+          if (remoteDb) {
+            DB = normalizeDB(remoteDb);
+            saveLocalDB();
+            renderAll();
+          }
         }
       } catch (e) {
         if (!silent) showToast('Gagal memuat data terbaru dari server.', 'error');
@@ -2205,16 +2309,18 @@
         return;
       }
 
-      currentUser = {
+      const sessionObj = persistSessionUser({
         id: found.id,
         nama: found.nama,
         username: found.username,
-        role: String(found.role).toUpperCase()
-      };
+        role: String(found.role || 'BENDAHARA').toUpperCase(),
+        status: found.status || 'Aktif'
+      });
 
-      try {
-        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentUser));
-      } catch (err) {}
+      if (!sessionObj) {
+        showToast('Gagal menyiapkan sesi pengguna.', 'error');
+        return;
+      }
 
       enterAppShell();
       await pullRemoteDataIfConfigured(true);
@@ -2222,11 +2328,8 @@
     }
 
     function logout() {
-      currentUser = null;
       stopBackgroundSync();
-      try {
-        sessionStorage.removeItem(SESSION_STORAGE_KEY);
-      } catch (err) {}
+      persistSessionUser(null);
       hideEl('app-shell');
       hideEl('bottom-nav');
       showEl('login-screen');
@@ -4765,22 +4868,11 @@
 
         // Restore session if present
         try {
-          const savedSess = sessionStorage.getItem(SESSION_STORAGE_KEY);
-          if (savedSess) {
-            const parsedSess = JSON.parse(savedSess);
-            if (parsedSess && parsedSess.username) {
-              const matched = (DB.users || []).find(u => u.username === parsedSess.username && u.status === 'Aktif');
-              if (matched) {
-                currentUser = {
-                  id: matched.id,
-                  nama: matched.nama,
-                  username: matched.username,
-                  role: String(matched.role).toUpperCase()
-                };
-                enterAppShell();
-                return;
-              }
-            }
+          const restored = restoreSessionUser();
+          if (restored) {
+            enterAppShell();
+            pullRemoteDataIfConfigured(true);
+            return;
           }
         } catch (err) {}
 
