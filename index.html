@@ -439,7 +439,7 @@
               <thead class="bg-slate-50 border-b">
                 <tr>
                   <th class="p-2.5">No</th>
-                  <th class="p-2.5">NIS</th>
+                  <th class="p-2.5">JK</th>
                   <th class="p-2.5">Nama Siswa</th>
                   <th class="p-2.5">Rincian Bayar</th>
                   <th class="p-2.5 text-right">Total Terbayar</th>
@@ -523,22 +523,45 @@
       <!-- TAB 6: DATA SISWA (ADMIN ONLY) -->
       <section id="tab-siswa" class="tab-content hidden space-y-6">
         <h2 class="text-2xl font-bold">Manajemen Data Siswa</h2>
+
+        <!-- FORM TAMBAH SISWA SATUAN -->
         <form id="formSiswa" class="bg-white p-5 rounded-xl shadow-sm flex flex-col md:flex-row gap-3">
-          <input type="text" id="siswaNis" required placeholder="NIS" class="border p-2 rounded-lg text-sm md:w-1/4">
-          <input type="text" id="siswaNama" required placeholder="Nama Lengkap Siswa" class="border p-2 rounded-lg text-sm flex-1">
-          <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg font-semibold text-sm">
+          <input type="text" id="siswaNama" required placeholder="Nama Lengkap Siswa" class="border p-2.5 rounded-lg text-sm flex-1">
+          <select id="siswaJK" required class="border p-2.5 rounded-lg text-sm bg-white md:w-44">
+            <option value="L">Laki-laki (L)</option>
+            <option value="P">Perempuan (P)</option>
+          </select>
+          <button type="submit" id="btnAddSiswa" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-lg font-semibold text-sm shrink-0">
             + Tambah Siswa
           </button>
         </form>
 
+        <!-- FITUR IMPORT DATA EXCEL -->
+        <div class="bg-white p-5 rounded-xl shadow-sm space-y-3 border border-slate-200">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h3 class="font-bold text-sm text-blue-900"><i class="fas fa-file-excel text-emerald-600 mr-1"></i> Import Data Siswa dari Excel (.xlsx / .xls / .csv)</h3>
+              <p class="text-xs text-slate-500 mt-0.5">Format kolom: <strong>Nama</strong> (atau <strong>Nama Siswa</strong>) dan <strong>Jenis Kelamin</strong> (atau <strong>JK</strong>, isi <strong>L</strong> atau <strong>P</strong>).</p>
+            </div>
+            <button type="button" onclick="downloadTemplateSiswa()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 border px-3 py-1.5 rounded-lg text-xs font-semibold">
+              <i class="fas fa-download mr-1"></i> Unduh Template Excel
+            </button>
+          </div>
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <input type="file" id="fileImportSiswa" accept=".xlsx,.xls,.csv" onchange="handleImportSiswaExcel(event)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border rounded-lg p-1.5">
+            <span id="importSiswaStatus" class="text-xs text-slate-500 shrink-0"></span>
+          </div>
+        </div>
+
+        <!-- TABEL DATA SISWA -->
         <div class="bg-white p-5 rounded-xl shadow-sm overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b">
               <tr>
-                <th class="p-2.5">No</th>
-                <th class="p-2.5">NIS</th>
+                <th class="p-2.5 w-16">No</th>
                 <th class="p-2.5">Nama Siswa</th>
-                <th class="p-2.5 text-center col-admin-only">Aksi</th>
+                <th class="p-2.5 w-36 text-center">Jenis Kelamin</th>
+                <th class="p-2.5 w-32 text-center col-admin-only">Aksi</th>
               </tr>
             </thead>
             <tbody id="tabelSiswaBody" class="divide-y"></tbody>
@@ -773,16 +796,15 @@
   </div>
 
   <script>
-    const API_URL = "https://script.google.com/macros/s/AKfycbwjHF7Vv3qwgwfyeki-OX7lIr2x8O5qLaEplKxYw66AfXSzv22_rREWdo8qPlgSPm9bRg/exec";
+    const API_URL = "PASTE_URL_WEB_APP_ANDA_DI_SINI";
 
     let currentUser = JSON.parse(localStorage.getItem('kas9i_user')) || null;
     let db = { identitas: {}, kategori: [], users: [], siswa: [], transaksi: [], iuran: [], kegiatanInsidental: [], bayarInsidental: [] };
-    let editingContext = { type: '', id: '', idx: -1 };
+    let editingContext = { type: '', id: '', idx: -1, originalUsername: '' };
 
     const today = new Date().toISOString().split('T')[0];
     document.querySelectorAll('.date-today').forEach(el => el.value = today);
 
-    // HELPER API DENGAN PENANGANAN ERROR JELAS
     async function apiGet(action) {
       const url = `${API_URL}?action=${encodeURIComponent(action)}&_t=${Date.now()}`;
       const res = await fetch(url, { method: 'GET' });
@@ -802,6 +824,12 @@
       const data = await res.json();
       if (data.status !== 'success') throw new Error(data.message || 'Gagal menyimpan data');
       return data;
+    }
+
+    function normalizeJK(val) {
+      const clean = String(val || '').trim().toUpperCase();
+      if (clean === 'P' || clean === 'PEREMPUAN' || clean === 'WANITA' || clean === 'F') return 'P';
+      return 'L';
     }
 
     function toggleDesktopSidebar() {
@@ -954,9 +982,9 @@
       document.getElementById('lapAlamatSekolah').innerText = alamat;
       document.getElementById('ttdWaliNama').innerText = id.namaWaliKelas || '( .................................... )';
       document.getElementById('ttdWaliNip').innerText = id.nipWaliKelas ? 'NIP. ' + id.nipWaliKelas : '';
-      document.getElementById('ttdKetuaNama').innerText = id.namaKetuaKelas || '( .................................... )';
+      document.getElementById('ttdKetuaNama').innerText = id.namaKetuaKelas || '( ............................ )';
       document.getElementById('ttdKetuaNis').innerText = id.nisKetuaKelas ? 'NIS. ' + id.nisKetuaKelas : 'NIS. ....................';
-      document.getElementById('ttdBendaharaNama').innerText = id.namaBendahara || '( .................................... )';
+      document.getElementById('ttdBendaharaNama').innerText = id.namaBendahara || '( ............................ )';
       document.getElementById('ttdBendaharaNis').innerText = id.nisBendahara ? 'NIS. ' + id.nisBendahara : 'NIS. ....................';
     }
 
@@ -1054,21 +1082,78 @@
     }
 
     function renderSiswa() {
-      const options = db.siswa.map(s => `<option value="${s.ID}|${s.Nama}">${s.Nama} (${s.NIS})</option>`).join('');
+      const options = db.siswa.map(s => {
+        const jk = normalizeJK(s.JenisKelamin);
+        return `<option value="${s.ID}|${s.Nama}">${s.Nama} (${jk})</option>`;
+      }).join('');
       document.querySelectorAll('.siswa-dropdown').forEach(sel => sel.innerHTML = options);
 
-      document.getElementById('tabelSiswaBody').innerHTML = db.siswa.map((s, i) => `
-        <tr>
-          <td class="p-2.5">${i + 1}</td>
-          <td class="p-2.5">${s.NIS}</td>
-          <td class="p-2.5 font-medium">${s.Nama}</td>
-          <td class="p-2.5 text-center col-admin-only space-x-2">
-            <button onclick="openEditModal('siswa', '${s.ID}', ${i})" class="text-blue-600 hover:underline text-xs"><i class="fas fa-edit"></i> Edit</button>
-            <button onclick="hapusSiswa('${s.ID}')" class="text-rose-600 hover:underline text-xs"><i class="fas fa-trash"></i> Hapus</button>
-          </td>
-        </tr>
-      `).join('');
+      document.getElementById('tabelSiswaBody').innerHTML = db.siswa.map((s, i) => {
+        const jk = normalizeJK(s.JenisKelamin);
+        const badgeClass = jk === 'P' ? 'bg-pink-100 text-pink-700' : 'bg-sky-100 text-sky-700';
+        const labelJK = jk === 'P' ? 'P (Perempuan)' : 'L (Laki-laki)';
+        return `
+          <tr>
+            <td class="p-2.5">${i + 1}</td>
+            <td class="p-2.5 font-medium">${s.Nama}</td>
+            <td class="p-2.5 text-center"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${badgeClass}">${labelJK}</span></td>
+            <td class="p-2.5 text-center col-admin-only space-x-2">
+              <button onclick="openEditModal('siswa', '${s.ID}', ${i})" class="text-blue-600 hover:underline text-xs"><i class="fas fa-edit"></i> Edit</button>
+              <button onclick="hapusSiswa('${s.ID}')" class="text-rose-600 hover:underline text-xs"><i class="fas fa-trash"></i> Hapus</button>
+            </td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="4" class="p-4 text-center text-slate-400">Belum ada data siswa</td></tr>';
       applyAdminColumnVisibility();
+    }
+
+    function downloadTemplateSiswa() {
+      const sampleRows = [
+        { Nama: 'Contoh Siswa Laki-laki', 'Jenis Kelamin': 'L' },
+        { Nama: 'Contoh Siswa Perempuan', 'Jenis Kelamin': 'P' }
+      ];
+      const ws = XLSX.utils.json_to_sheet(sampleRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Template Siswa');
+      XLSX.writeFile(wb, 'Template_Import_Siswa.xlsx');
+    }
+
+    async function handleImportSiswaExcel(event) {
+      const file = event.target.files[0];
+      const statusEl = document.getElementById('importSiswaStatus');
+      if (!file) return;
+
+      statusEl.innerText = 'Membaca file...';
+      try {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+        const parsedList = rows.map(row => {
+          const namaVal = row['Nama'] || row['nama'] || row['Nama Siswa'] || row['Nama Lengkap'] || row['Nama Lengkap Siswa'] || '';
+          const jkVal = row['Jenis Kelamin'] || row['jenis kelamin'] || row['JenisKelamin'] || row['JK'] || row['jk'] || row['L/P'] || 'L';
+          return {
+            nama: String(namaVal).trim(),
+            jenisKelamin: normalizeJK(jkVal)
+          };
+        }).filter(item => item.nama.length > 0);
+
+        if (!parsedList.length) {
+          throw new Error('Tidak ditemukan data nama siswa. Pastikan ada kolom "Nama" / "Nama Siswa".');
+        }
+
+        statusEl.innerText = `Mengimport ${parsedList.length} siswa...`;
+        const res = await apiPost({ action: 'importSiswaBatch', siswaList: parsedList });
+        await loadAllData();
+        statusEl.innerText = `Berhasil import ${res.inserted || parsedList.length} siswa.`;
+        alert(`Berhasil mengimport ${res.inserted || parsedList.length} data siswa!`);
+      } catch (err) {
+        statusEl.innerText = 'Gagal import.';
+        alert('Gagal import Excel: ' + err.message);
+      } finally {
+        event.target.value = '';
+      }
     }
 
     function renderIuran() {
@@ -1181,7 +1266,7 @@
       document.getElementById('tabelRekapRutinBody').innerHTML = visibleRows.map((r, idx) => `
         <tr class="${r.lunas ? '' : 'bg-rose-50/40'}">
           <td class="p-2.5">${idx + 1}</td>
-          <td class="p-2.5">${r.s.NIS}</td>
+          <td class="p-2.5 font-semibold">${normalizeJK(r.s.JenisKelamin)}</td>
           <td class="p-2.5 font-medium">${r.s.Nama}</td>
           <td class="p-2.5 text-xs text-slate-600">${r.rincian}</td>
           <td class="p-2.5 text-right font-semibold ${r.lunas ? 'text-emerald-600' : 'text-slate-400'}">${formatRp(r.total)}</td>
@@ -1274,7 +1359,6 @@
     }
 
     // MODAL EDIT UNTUK ADMIN
-// MODAL EDIT UNTUK ADMIN
     function openEditModal(type, id, idx = -1) {
       if (!isAdmin()) return alert('Hanya Admin (Wali Kelas) yang dapat mengedit data.');
       const form = document.getElementById('editForm');
@@ -1328,12 +1412,17 @@
         editingContext.id = item.ID;
         title.innerText = 'Edit Data Siswa';
         form.innerHTML = `
-          <div><label class="block text-xs font-semibold mb-1">NIS</label><input id="edNis" required class="w-full border p-2 rounded-lg"></div>
           <div><label class="block text-xs font-semibold mb-1">Nama Siswa</label><input id="edNama" required class="w-full border p-2 rounded-lg"></div>
+          <div><label class="block text-xs font-semibold mb-1">Jenis Kelamin</label>
+            <select id="edJK" class="w-full border p-2 rounded-lg">
+              <option value="L">Laki-laki (L)</option>
+              <option value="P">Perempuan (P)</option>
+            </select>
+          </div>
           <button type="submit" id="btnSaveEdit" class="w-full bg-blue-700 hover:bg-blue-800 text-white py-2 rounded-lg font-semibold">Simpan Perubahan</button>
         `;
-        document.getElementById('edNis').value = item.NIS || '';
         document.getElementById('edNama').value = item.Nama || '';
+        document.getElementById('edJK').value = normalizeJK(item.JenisKelamin);
 
       } else if (type === 'iuran') {
         const item = db.iuran.find(x => String(x.ID) === String(id));
@@ -1449,8 +1538,8 @@
         payload.role = document.getElementById('edUsrRole').value;
       } else if (type === 'siswa') {
         payload.action = 'updateSiswa';
-        payload.nis = document.getElementById('edNis').value.trim();
         payload.nama = document.getElementById('edNama').value.trim();
+        payload.jenisKelamin = normalizeJK(document.getElementById('edJK').value);
       } else if (type === 'iuran') {
         const [idSiswa, namaSiswa] = document.getElementById('edSiswa').value.split('|');
         payload.action = 'updateIuran';
@@ -1498,7 +1587,6 @@
       }
     });
 
-    // HANDLER FORM KATEGORI
     document.getElementById('formAddKategori').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('btnAddKategori');
@@ -1584,16 +1672,20 @@
 
     document.getElementById('formSiswa').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = document.getElementById('btnAddSiswa');
+      btn.disabled = true;
       try {
         await apiPost({
           action: 'addSiswa',
-          nis: document.getElementById('siswaNis').value,
-          nama: document.getElementById('siswaNama').value
+          nama: document.getElementById('siswaNama').value.trim(),
+          jenisKelamin: normalizeJK(document.getElementById('siswaJK').value)
         });
-        e.target.reset();
+        document.getElementById('siswaNama').value = '';
         await loadAllData();
       } catch (err) {
         alert('Gagal menambah siswa: ' + err.message);
+      } finally {
+        btn.disabled = false;
       }
     });
 
