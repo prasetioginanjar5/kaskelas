@@ -44,7 +44,7 @@
           Masuk ke Aplikasi
         </button>
       </form>
-      
+      <p class="text-xs text-center text-slate-400 mt-4">Default: walikelas (admin123) | bendahara (kas9i123)</p>
     </div>
   </div>
 
@@ -527,9 +527,13 @@
         <!-- FORM TAMBAH SISWA SATUAN -->
         <form id="formSiswa" class="bg-white p-5 rounded-xl shadow-sm flex flex-col md:flex-row gap-3">
           <input type="text" id="siswaNama" required placeholder="Nama Lengkap Siswa" class="border p-2.5 rounded-lg text-sm flex-1">
-          <select id="siswaJK" required class="border p-2.5 rounded-lg text-sm bg-white md:w-44">
-            <option value="L">Laki-laki (L)</option>
-            <option value="P">Perempuan (P)</option>
+          <select id="siswaJK" required class="border p-2.5 rounded-lg text-sm bg-white md:w-28">
+            <option value="L">L</option>
+            <option value="P">P</option>
+          </select>
+          <select id="siswaStatus" required class="border p-2.5 rounded-lg text-sm bg-white md:w-36">
+            <option value="Aktif">Aktif</option>
+            <option value="Tidak Aktif">Tidak Aktif</option>
           </select>
           <button type="submit" id="btnAddSiswa" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-lg font-semibold text-sm shrink-0">
             + Tambah Siswa
@@ -541,7 +545,7 @@
           <div class="flex flex-wrap justify-between items-center gap-2">
             <div>
               <h3 class="font-bold text-sm text-blue-900"><i class="fas fa-file-excel text-emerald-600 mr-1"></i> Import Data Siswa dari Excel (.xlsx / .xls / .csv)</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Format kolom: <strong>Nama</strong> (atau <strong>Nama Siswa</strong>) dan <strong>Jenis Kelamin</strong> (atau <strong>JK</strong>, isi <strong>L</strong> atau <strong>P</strong>).</p>
+              <p class="text-xs text-slate-500 mt-0.5">Kolom: <strong>Nama</strong>, <strong>Jenis Kelamin</strong> (<strong>L</strong> / <strong>P</strong>), dan <strong>Status</strong> (<strong>Aktif</strong> / <strong>Tidak Aktif</strong>).</p>
             </div>
             <button type="button" onclick="downloadTemplateSiswa()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 border px-3 py-1.5 rounded-lg text-xs font-semibold">
               <i class="fas fa-download mr-1"></i> Unduh Template Excel
@@ -560,7 +564,8 @@
               <tr>
                 <th class="p-2.5 w-16">No</th>
                 <th class="p-2.5">Nama Siswa</th>
-                <th class="p-2.5 w-36 text-center">Jenis Kelamin</th>
+                <th class="p-2.5 w-32 text-center">Jenis Kelamin</th>
+                <th class="p-2.5 w-32 text-center">Status</th>
                 <th class="p-2.5 w-32 text-center col-admin-only">Aksi</th>
               </tr>
             </thead>
@@ -832,6 +837,14 @@
       return 'L';
     }
 
+    function normalizeStatus(val) {
+      const clean = String(val || '').trim().toLowerCase();
+      if (clean === 'tidak aktif' || clean === 'nonaktif' || clean === 'non-aktif' || clean === 'inactive' || clean === 'keluar' || clean === 'pindah') {
+        return 'Tidak Aktif';
+      }
+      return 'Aktif';
+    }
+
     function toggleDesktopSidebar() {
       const sidebar = document.getElementById('desktopSidebar');
       const isCollapsed = sidebar.classList.toggle('collapsed');
@@ -1084,33 +1097,37 @@
     function renderSiswa() {
       const options = db.siswa.map(s => {
         const jk = normalizeJK(s.JenisKelamin);
-        return `<option value="${s.ID}|${s.Nama}">${s.Nama} (${jk})</option>`;
+        const st = normalizeStatus(s.Status);
+        const labelSt = st === 'Aktif' ? '' : ' [Tidak Aktif]';
+        return `<option value="${s.ID}|${s.Nama}">${s.Nama} (${jk})${labelSt}</option>`;
       }).join('');
       document.querySelectorAll('.siswa-dropdown').forEach(sel => sel.innerHTML = options);
 
       document.getElementById('tabelSiswaBody').innerHTML = db.siswa.map((s, i) => {
         const jk = normalizeJK(s.JenisKelamin);
-        const badgeClass = jk === 'P' ? 'bg-pink-100 text-pink-700' : 'bg-sky-100 text-sky-700';
-        const labelJK = jk === 'P' ? 'P (Perempuan)' : 'L (Laki-laki)';
+        const st = normalizeStatus(s.Status);
+        const jkBadge = jk === 'P' ? 'bg-pink-100 text-pink-700' : 'bg-sky-100 text-sky-700';
+        const stBadge = st === 'Aktif' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600';
         return `
-          <tr>
+          <tr class="${st === 'Aktif' ? '' : 'opacity-75'}">
             <td class="p-2.5">${i + 1}</td>
             <td class="p-2.5 font-medium">${s.Nama}</td>
-            <td class="p-2.5 text-center"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${badgeClass}">${labelJK}</span></td>
+            <td class="p-2.5 text-center"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${jkBadge}">${jk}</span></td>
+            <td class="p-2.5 text-center"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${stBadge}">${st}</span></td>
             <td class="p-2.5 text-center col-admin-only space-x-2">
               <button onclick="openEditModal('siswa', '${s.ID}', ${i})" class="text-blue-600 hover:underline text-xs"><i class="fas fa-edit"></i> Edit</button>
               <button onclick="hapusSiswa('${s.ID}')" class="text-rose-600 hover:underline text-xs"><i class="fas fa-trash"></i> Hapus</button>
             </td>
           </tr>
         `;
-      }).join('') || '<tr><td colspan="4" class="p-4 text-center text-slate-400">Belum ada data siswa</td></tr>';
+      }).join('') || '<tr><td colspan="5" class="p-4 text-center text-slate-400">Belum ada data siswa</td></tr>';
       applyAdminColumnVisibility();
     }
 
     function downloadTemplateSiswa() {
       const sampleRows = [
-        { Nama: 'Contoh Siswa Laki-laki', 'Jenis Kelamin': 'L' },
-        { Nama: 'Contoh Siswa Perempuan', 'Jenis Kelamin': 'P' }
+        { Nama: 'Contoh Siswa Laki-laki', 'Jenis Kelamin': 'L', Status: 'Aktif' },
+        { Nama: 'Contoh Siswa Perempuan', 'Jenis Kelamin': 'P', Status: 'Aktif' }
       ];
       const ws = XLSX.utils.json_to_sheet(sampleRows);
       const wb = XLSX.utils.book_new();
@@ -1133,9 +1150,11 @@
         const parsedList = rows.map(row => {
           const namaVal = row['Nama'] || row['nama'] || row['Nama Siswa'] || row['Nama Lengkap'] || row['Nama Lengkap Siswa'] || '';
           const jkVal = row['Jenis Kelamin'] || row['jenis kelamin'] || row['JenisKelamin'] || row['JK'] || row['jk'] || row['L/P'] || 'L';
+          const stVal = row['Status'] || row['status'] || 'Aktif';
           return {
             nama: String(namaVal).trim(),
-            jenisKelamin: normalizeJK(jkVal)
+            jenisKelamin: normalizeJK(jkVal),
+            status: normalizeStatus(stVal)
           };
         }).filter(item => item.nama.length > 0);
 
@@ -1415,14 +1434,21 @@
           <div><label class="block text-xs font-semibold mb-1">Nama Siswa</label><input id="edNama" required class="w-full border p-2 rounded-lg"></div>
           <div><label class="block text-xs font-semibold mb-1">Jenis Kelamin</label>
             <select id="edJK" class="w-full border p-2 rounded-lg">
-              <option value="L">Laki-laki (L)</option>
-              <option value="P">Perempuan (P)</option>
+              <option value="L">L</option>
+              <option value="P">P</option>
+            </select>
+          </div>
+          <div><label class="block text-xs font-semibold mb-1">Status</label>
+            <select id="edStatusSiswa" class="w-full border p-2 rounded-lg">
+              <option value="Aktif">Aktif</option>
+              <option value="Tidak Aktif">Tidak Aktif</option>
             </select>
           </div>
           <button type="submit" id="btnSaveEdit" class="w-full bg-blue-700 hover:bg-blue-800 text-white py-2 rounded-lg font-semibold">Simpan Perubahan</button>
         `;
         document.getElementById('edNama').value = item.Nama || '';
         document.getElementById('edJK').value = normalizeJK(item.JenisKelamin);
+        document.getElementById('edStatusSiswa').value = normalizeStatus(item.Status);
 
       } else if (type === 'iuran') {
         const item = db.iuran.find(x => String(x.ID) === String(id));
@@ -1540,6 +1566,7 @@
         payload.action = 'updateSiswa';
         payload.nama = document.getElementById('edNama').value.trim();
         payload.jenisKelamin = normalizeJK(document.getElementById('edJK').value);
+        payload.status = normalizeStatus(document.getElementById('edStatusSiswa').value);
       } else if (type === 'iuran') {
         const [idSiswa, namaSiswa] = document.getElementById('edSiswa').value.split('|');
         payload.action = 'updateIuran';
@@ -1678,9 +1705,11 @@
         await apiPost({
           action: 'addSiswa',
           nama: document.getElementById('siswaNama').value.trim(),
-          jenisKelamin: normalizeJK(document.getElementById('siswaJK').value)
+          jenisKelamin: normalizeJK(document.getElementById('siswaJK').value),
+          status: normalizeStatus(document.getElementById('siswaStatus').value)
         });
         document.getElementById('siswaNama').value = '';
+        document.getElementById('siswaStatus').value = 'Aktif';
         await loadAllData();
       } catch (err) {
         alert('Gagal menambah siswa: ' + err.message);
